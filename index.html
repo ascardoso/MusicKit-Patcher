@@ -16,16 +16,16 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;overflow:hidden}
 button,select,input{font:inherit;color:inherit}
-#app{display:grid;grid-template-columns:210px 1fr 340px;grid-template-rows:44px 1fr;height:100vh}
+#app{display:grid;grid-template-columns:210px 1fr 340px;grid-template-rows:44px minmax(0,1fr) auto;height:100vh}
 header{grid-column:1/4;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line)}
-header h1{font-size:14px;font-weight:650;margin:0 12px 0 0;letter-spacing:.02em}
+header h1{white-space:nowrap;font-size:14px;font-weight:650;margin:0 12px 0 0;letter-spacing:.02em}
 header h1 span{color:var(--accent)}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;white-space:nowrap}
+.btn{color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#4a515e}
 .btn.primary{background:var(--accent);color:#1a1307;border-color:var(--accent);font-weight:600}
 header .sp{flex:1}
 header select{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
-#status{color:var(--dim);font-size:12px;margin-left:6px}
+#status{position:absolute;left:14px;top:12px;max-width:calc(100% - 28px);color:var(--dim);font-size:12px;pointer-events:none;background:#14161acc;padding:4px 8px;border-radius:6px}
 #status.err{color:#ff7b72}
 
 /* palette */
@@ -81,6 +81,24 @@ header select{background:var(--panel2);border:1px solid var(--line);border-radiu
 .legend{display:flex;gap:12px;color:var(--dim);font-size:12px;margin-top:10px}
 .legend b{display:inline-block;width:20px;border-top:2px solid var(--wire);vertical-align:middle;margin-right:4px}
 .legend b.fb{border-top:2px dashed #c98a52}
+/* player */
+#player{grid-column:1/4;display:flex;align-items:flex-start;gap:20px;padding:10px 14px;background:var(--panel);border-top:1px solid var(--line);max-height:40vh;overflow:auto}
+#player[hidden],#keysBox[hidden],#bMidi[hidden]{display:none}
+#player label{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:12px;height:24px}
+#player label span{width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#player output{font-family:var(--mono);color:var(--text);min-width:48px}
+#player input[type=range]{width:130px;accent-color:var(--accent)}
+#keysBox p,#pMsg{margin:6px 0 0;color:var(--dim);font-size:12px}
+#pMsg{flex:1;min-width:140px;margin:3px 0 0;white-space:pre-wrap}
+#pMsg.err{color:#ff7b72}
+#sliders{display:grid;grid-template-columns:repeat(2,auto);gap:0 18px}
+#keys{position:relative;height:74px;width:450px;touch-action:none;user-select:none}
+#keys button{position:absolute;top:0;padding:0;border:1px solid #14161a;border-radius:0 0 4px 4px;font:10px var(--mono);display:flex;align-items:flex-end;justify-content:center;cursor:pointer}
+#keys .w{width:30px;height:74px;background:#d9dce2;color:#555b66}
+#keys .b{width:20px;height:44px;background:#2a2e36;color:#a9afba;z-index:1}
+#keys button.on{background:var(--accent);color:#1a1307}
+#meter{width:100%;height:4px;background:var(--bg);border-radius:2px;margin-top:6px;overflow:hidden}
+#meter i{display:block;height:100%;width:0;background:var(--c-io)}
 </style>
 </head>
 <body>
@@ -97,11 +115,11 @@ header select{background:var(--panel2);border:1px solid var(--line);border-radiu
     <button class="btn" id="bOpen">Open…</button>
     <button class="btn" id="bSave">Save patch</button>
     <button class="btn" id="bFit" title="Zoom to fit the whole patch">Fit</button>
-    <span id="status"></span>
     <span class="sp"></span>
     <button class="btn" id="bDsp">Export .dsp</button>
     <button class="btn" id="bDspFull" title="Patch plus the unit generator library in one file">Export with library</button>
-    <a class="btn primary" id="bIde" href="https://faustide.grame.fr/" target="_blank" rel="noopener" title="Opens the patch in the Faust IDE, where you can play it" style="text-decoration:none">Play in Faust IDE</a>
+    <a class="btn" id="bIde" href="https://faustide.grame.fr/" target="_blank" rel="noopener" title="Opens the patch in the Faust IDE, for its diagrams and export formats" style="text-decoration:none">Faust IDE</a>
+    <button class="btn primary" id="bPlay" title="Play the patch here">▶ Play</button>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </header>
 
@@ -112,6 +130,7 @@ header select{background:var(--panel2);border:1px solid var(--line);border-radiu
 
   <main id="canvas">
     <div id="world"><svg id="wires" width="1" height="1"></svg></div>
+    <div id="status" role="status"></div>
     <div id="hint">Click a block to add it · drag from ● to ● to connect · click a wire to delete it · drag the background to pan · scroll to zoom</div>
   </main>
 
@@ -124,6 +143,18 @@ header select{background:var(--panel2);border:1px solid var(--line);border-radiu
       <button class="btn" id="bDel">Delete block</button>
     </div>
   </aside>
+  <section id="player" aria-label="Player" hidden>
+    <div>
+      <label><span>Volume</span><input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
+      <div id="meter"><i></i></div>
+    </div>
+    <div id="keysBox">
+      <div id="keys"></div>
+      <p>Play with the letter keys · <button class="btn" id="octDn" title="Octave down (Z)">−</button> <output id="oct"></output> <button class="btn" id="octUp" title="Octave up (X)">+</button> <button class="btn" id="bMidi" title="Play from a connected MIDI keyboard">Use MIDI keyboard</button></p>
+    </div>
+    <div id="sliders"></div>
+    <p id="pMsg" role="status"></p>
+  </section>
 </div>
 
 <script>
@@ -148,9 +179,9 @@ const CATS = {
 
 const DEFS = {
   // sources (not MusicKit UGs: they provide notes and controls)
-  Note:{cat:"src", ins:[], outs:["freq","gate","gain"], doc:"MIDI note input. In the Faust IDE these become the freq, gate and gain controls, so the patch plays polyphonically from a MIDI keyboard.",
+  Note:{cat:"src", ins:[], outs:["freq","gate","gain"], doc:"MIDI note input. Press Play to use the on-screen, computer or MIDI keyboard, up to 8 notes at once. In the Faust code these become the freq, gate and gain controls.",
     genOut:(a,o)=>({freq:'hslider("freq",220,20,8000,0.01)',gate:'button("gate")',gain:'hslider("gain",0.6,0,1,0.01)'})[o]},
-  Slider:{cat:"src", ins:[txt("label","label","amount"),cst("min","min",0),cst("max","max",1),cst("init","init",0.5)], outs:["out"], doc:"A control that shows up as a slider in the Faust IDE.",
+  Slider:{cat:"src", ins:[txt("label","label","amount"),cst("min","min",0),cst("max","max",1),cst("init","init",0.5)], outs:["out"], doc:"A control that shows up as a slider while the patch plays, here and in the Faust IDE.",
     gen:a=>`hslider("${a.label.replace(/"/g,"")}",${a.init},${a.min},${a.max},0.001)`},
   Number:{cat:"src", ins:[cst("value","value",1)], outs:["out"], doc:"A fixed number.", gen:a=>`${a.value}`},
   AudioIn:{cat:"src", ins:[], outs:["left","right"], doc:"The patch's audio input (two channels).", genOut:(a,o)=>o==="left"?"i0":"i1", usesIn:true},
@@ -241,7 +272,8 @@ const nodeById = id=>S.nodes.find(n=>n.id===id);
 // ---------- code generation ----------
 function fmtNum(v){ const n=Number(v); if(!isFinite(n)) return "0.0"; const s=String(n); return /[.e]/.test(s)?s:s+".0"; }
 
-function generate() {
+// live: for the built-in player, which names sliders by block and sets their values itself
+function generate(live) {
   const sinks = S.nodes.filter(n=>DEFS[n.type].sink);
   if (!sinks.length) return {err:"Add an output block (Out2sumUG, Out1aUG, …) so the patch makes sound."};
   const wireTo = {}; S.wires.forEach(w=>{ wireTo[w.to.node+"."+w.to.port]=w; });
@@ -269,6 +301,7 @@ function generate() {
   const defs=[], buses={}; let usesIn=false, hasNote=false;
   for (const id of order){
     const n=nodeById(id), d=DEFS[n.type], a=args(n);
+    if (live && n.type==="Slider"){ a.label=id; a.init=a.min; }
     if (d.usesIn) usesIn=true; if (n.type==="Note") hasNote=true;
     if (d.sink){ const c=d.sink(a); for (const k in c){ (buses[k]=buses[k]||[]).push(c[k]); } continue; }
     if (d.genOut) d.outs.forEach(o=>defs.push(`  ${sigName(id,o)} = ${d.genOut(a,o)};`));
@@ -287,7 +320,7 @@ function generate() {
   if (hasNote) head.push(`declare options "[midi:on][nvoices:8]";`);
   const patch = `${head.join("\n")}\n\nimport("musickit_ugs.lib");\n\n${proc}\n`;
   const full = `${head.join("\n")}\n\n// ---- musickit_ugs.lib (inlined) ----\n${LIB}\n// ---- patch ----\n${proc}\n`;
-  return {patch, full, feedback:k, channels:nch, back:[...back].map(w=>S.wires.indexOf(w))};
+  return {patch, full, hasNote, usesIn, feedback:k, channels:nch, back:[...back].map(w=>S.wires.indexOf(w))};
 }
 
 // ---------- short code for the Faust IDE ----------
@@ -377,7 +410,8 @@ function refreshSide(){
   const n=selected&&nodeById(selected); const p=$("#p-info");
   if(!n){ p.innerHTML=`<h2>MusicKit Patcher</h2><p>Build MusicKit synth patches from the ${UG_COUNT} unit generators and export them as Faust code.</p>
     <p class="dim">Pick an example from the menu, or click blocks in the palette to add them. Each input takes either a wire or a number. Where wires form a loop, one wire is drawn dashed: it becomes Faust feedback with a one-sample delay.</p>
-    <p class="dim">“Play in Faust IDE” opens the patch with the unit generators it uses. Press Run there. Patches with a Note block then play from the computer keyboard, or from a MIDI keyboard in Chrome.</p>
+    <p class="dim">Press Play to hear the patch. It keeps playing while you change blocks and wires. Patches with a Note block play from the keyboard that appears; others sound straight away.</p>
+    <p class="dim">“Faust IDE” opens the patch on the Faust website, for its diagrams and export formats.</p>
     <div class="legend"><span><b></b>signal</span><span><b class="fb"></b>feedback</span></div>`; return; }
   const d=DEFS[n.type];
   p.innerHTML=`<h2>${n.type}</h2><p>${d.doc}</p><p class="dim">${CATS[d.cat][0]} · id ${n.id}</p>`+
@@ -512,7 +546,141 @@ $("#fileIn").onchange=async e=>{ const f=e.target.files[0]; if(!f) return;
     S={nodes:j.nodes.filter(n=>DEFS[n.type]), wires:j.wires||[], next:j.next||999, view:j.view||{x:40,y:30}}; selected=null; applyView(); render();
   }catch(_){ flash("That file isn't a patch saved from here"); } e.target.value=""; };
 $("#bNew").onclick=()=>{ S={nodes:[],wires:[],next:1,view:{x:40,y:30}}; selected=null; applyView(); render(); };
-function save(){ try{ localStorage.setItem("mkpatcher", JSON.stringify(S)); }catch(_){} }
+function save(){ player.changed(); try{ localStorage.setItem("mkpatcher", JSON.stringify(S)); }catch(_){} }
+
+// ---------- player ----------
+// Compiles the patch with the Faust compiler in faust-compiler.js and plays it here.
+const player = (()=>{
+  const VOICES=8, FADE=0.03;
+  // Letter keys by position, as semitones above the keyboard's lowest C.
+  const KEYS=["KeyA","KeyW","KeyS","KeyE","KeyD","KeyF","KeyT","KeyG","KeyY","KeyH","KeyU","KeyJ","KeyK","KeyO","KeyL","KeyP","Semicolon"];
+  const LETTERS="awsedftgyhujkolp;";
+  let on=false, ctx=null, volume=null, analyser=null, compiler=null, cur=null, curCode="", run=0, timer=0, oct=4, midi=null;
+  const held=new Map();   // what is held down (key, pointer or MIDI note) -> [pitch, velocity]
+  const msg=(t,err)=>{ $("#pMsg").textContent=t; $("#pMsg").className=err?"err":""; };
+
+  function loadCompiler(){
+    return compiler ||= new Promise((ok,no)=>{
+      const el=document.createElement("script"); el.src="faust-compiler.js"; el.onload=ok;
+      el.onerror=()=>no(new Error("Can't find faust-compiler.js. Keep it in the same folder as index.html."));
+      document.head.appendChild(el);
+    }).then(()=>FaustCompilerPack.createCompiler()).catch(e=>{ compiler=null; throw e; });
+  }
+  async function build(g, code){
+    const faust=await loadCompiler(), F=FaustCompilerPack.faustwasm, args="-ftz 2";
+    const name="patch", poly=g.hasNote;
+    const factory=poly ? await faust.createPolyDSPFactory(name,code,args) : await faust.createMonoDSPFactory(name,code,args);
+    if(!factory) throw new Error(faust.getErrorMessage());
+    if(!poly) return new F.FaustMonoDspGenerator().createNode(ctx,{name,factory});
+    const {mixerModule}=await faust.getAsyncInternalMixerModule(false);
+    return new F.FaustPolyDspGenerator().createNode(ctx,{voices:VOICES,name,voiceFactory:factory,mixerModule,effectFactory:null});
+  }
+  function drop(v){
+    if(!v) return; const t=ctx.currentTime;
+    v.fade.gain.cancelScheduledValues(t); v.fade.gain.setValueAtTime(v.fade.gain.value,t); v.fade.gain.linearRampToValueAtTime(0,t+FADE);
+    setTimeout(()=>{ v.node.disconnect(); v.fade.disconnect(); v.node.destroy(); },FADE*1000+50);
+  }
+  function setSliders(){
+    if(!cur) return;
+    for(const n of S.nodes) if(n.type==="Slider"){ const path=cur.node.getParams().find(q=>q.endsWith("/"+n.id)); if(path) cur.node.setParamValue(path,Number(n.vals.init)); }
+  }
+  async function update(){
+    const g=generate(true);
+    if(g.err){ run++; drop(cur); cur=null; curCode=""; $("#keysBox").hidden=true; msg(g.err,true); return; }
+    const code=shortCode(g.patch);
+    const note=[g.usesIn&&"Audio input is silent here: use the Faust IDE for patches that process sound.", g.channels>2&&"You hear outputs 0 and 1 only."].filter(Boolean).join(" ");
+    if(cur && code===curCode){ run++; setSliders(); msg(note); return; }
+    const me=++run;
+    if(!cur) msg("Getting ready…");
+    let node;
+    try{ node=await build(g,code); if(!node) throw new Error("The sound engine didn't start."); }
+    catch(e){ if(me===run && on) msg((cur?"This change can't play, so the last working version is still on.\n":"")+String(e.message||e).trim(),true); return; }
+    if(me!==run || !on){ node.destroy(); return; }
+    const fade=ctx.createGain(); fade.gain.setValueAtTime(0,ctx.currentTime); fade.gain.linearRampToValueAtTime(1,ctx.currentTime+FADE);
+    fade.channelCount=2; fade.channelCountMode="explicit"; fade.channelInterpretation="discrete";
+    node.connect(fade).connect(volume);
+    drop(cur); cur={node,fade,poly:g.hasNote}; curCode=code; setSliders();
+    if(cur.poly) for(const [pitch,vel] of held.values()) node.keyOn(0,pitch,vel);
+    $("#keysBox").hidden=!cur.poly;
+    msg(note);
+  }
+  function changed(){ if(!on) return; drawSliders(); setSliders(); clearTimeout(timer); timer=setTimeout(update,120); }
+
+  async function start(){
+    if(!window.AudioWorkletNode || !window.DecompressionStream){ return flash("This browser is too old to play here: use the Faust IDE button",6000); }
+    on=true; $("#bPlay").textContent="■ Stop"; $("#player").hidden=false; $("#keysBox").hidden=true; drawSliders();
+    if(!ctx){ ctx=new AudioContext({latencyHint:"interactive"}); volume=ctx.createGain(); volume.gain.value=$("#vol").value**2;
+      analyser=ctx.createAnalyser(); analyser.fftSize=2048; volume.connect(analyser).connect(ctx.destination); }
+    ctx.resume(); meter(); await update();
+  }
+  function stop(){
+    on=false; run++; clearTimeout(timer); releaseAll(); drop(cur); cur=null; curCode="";
+    $("#bPlay").textContent="▶ Play"; $("#player").hidden=true;
+    setTimeout(()=>{ if(!on) ctx.suspend(); },200);
+  }
+  function meter(){
+    if(!on) return; const b=new Float32Array(2048); analyser.getFloatTimeDomainData(b);
+    const peak=b.reduce((m,v)=>Math.max(m,Math.abs(v)),0), db=peak>0?20*Math.log10(peak):-99;
+    const bar=$("#meter i"); bar.style.width=Math.max(0,Math.min(100,(db+60)/60*100))+"%"; bar.style.background=peak>1?"#ff7b72":"";
+    requestAnimationFrame(meter);
+  }
+
+  // notes
+  const showKeys=()=>{ const down=new Set([...held.values()].map(v=>v[0])); document.querySelectorAll("#keys button").forEach(b=>b.classList.toggle("on",down.has(+b.dataset.pitch))); };
+  function press(id,pitch,vel){ release(id); held.set(id,[pitch,vel]); if(cur?.poly) cur.node.keyOn(0,pitch,vel); showKeys(); }
+  function release(id){ const h=held.get(id); if(!h) return; held.delete(id);
+    if(cur?.poly && ![...held.values()].some(v=>v[0]===h[0])) cur.node.keyOff(0,h[0],0); showKeys(); }
+  function releaseAll(){ [...held.keys()].forEach(release); }
+  function setOct(o){ releaseAll(); oct=Math.max(0,Math.min(8,o)); $("#oct").textContent="C"+oct; drawKeys(); }
+  const base=()=>12*(oct+1);
+  function drawKeys(){
+    let w=0, h="";
+    for(let i=0;i<=24;i++){ const black=[1,3,6,8,10].includes(i%12), pitch=base()+i; if(pitch>127) break;
+      h+=`<button class="${black?"b":"w"}" data-pitch="${pitch}" tabindex="-1" style="left:${black?w*30-10:w*30}px">${LETTERS[i]||""}</button>`; if(!black) w++; }
+    $("#keys").innerHTML=h;
+  }
+  $("#keys").addEventListener("pointerdown",e=>{ const b=e.target.closest("button"); if(!b) return; e.preventDefault(); $("#keys").setPointerCapture(e.pointerId); press("p"+e.pointerId,+b.dataset.pitch,100); });
+  $("#keys").addEventListener("pointermove",e=>{ const id="p"+e.pointerId; if(!held.has(id)) return;
+    const b=document.elementFromPoint(e.clientX,e.clientY)?.closest("#keys button"); if(b && +b.dataset.pitch!==held.get(id)[0]) press(id,+b.dataset.pitch,100); });
+  for(const t of ["pointerup","pointercancel"]) $("#keys").addEventListener(t,e=>release("p"+e.pointerId));
+  document.addEventListener("keydown",e=>{
+    if(!on || !cur?.poly || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input:not([type=range]),select,textarea')) return;
+    if(e.code==="KeyZ") return setOct(oct-1); if(e.code==="KeyX") return setOct(oct+1);
+    const i=KEYS.indexOf(e.code); if(i>=0 && base()+i<=127){ press(e.code,base()+i,100); e.preventDefault(); }
+  });
+  document.addEventListener("keyup",e=>release(e.code));
+  window.addEventListener("blur",releaseAll);
+  $("#octDn").onclick=()=>setOct(oct-1); $("#octUp").onclick=()=>setOct(oct+1);
+  $("#bMidi").hidden=!navigator.requestMIDIAccess;
+  $("#bMidi").onclick=async()=>{
+    try{ midi ||= await navigator.requestMIDIAccess(); }catch(_){ return msg("The browser didn't allow MIDI.",true); }
+    const hook=()=>{ let k=0; for(const i of midi.inputs.values()){ k++; i.onmidimessage=m=>{
+        if(!on) return; const [st,note,vel]=m.data, id=`m${i.id}/${st&15}/${note}`, cmd=st&0xf0;
+        if(cmd===0x90 && vel) press(id,note,vel); else if(cmd===0x80||cmd===0x90) release(id); else if(cmd===0xb0 && (note===120||note===123)) releaseAll(); }; }
+      $("#bMidi").textContent=k?`MIDI on (${k})`:"No MIDI keyboard found"; };
+    midi.onstatechange=hook; hook();
+  };
+
+  // sliders: each Slider block's value, changed without recompiling
+  let drawn="";
+  function drawSliders(){
+    const list=S.nodes.filter(n=>n.type==="Slider"), shape=JSON.stringify(list.map(n=>[n.id,n.vals.label,n.vals.min,n.vals.max]));
+    const box=$("#sliders");
+    if(shape!==drawn){ drawn=shape; box.textContent="";
+      for(const n of list){ const l=document.createElement("label"), t=document.createElement("span"), i=document.createElement("input"), o=document.createElement("output");
+        t.textContent=t.title=n.vals.label; i.type="range"; i.min=n.vals.min; i.max=n.vals.max; i.step=0.001; i.dataset.id=n.id; l.append(t,i,o); box.append(l); } }
+    box.querySelectorAll("input").forEach(i=>{ const v=nodeById(i.dataset.id).vals.init; if(document.activeElement!==i) i.value=v; i.nextSibling.textContent=+Number(v).toFixed(3); });
+  }
+  $("#sliders").addEventListener("input",e=>{
+    const n=nodeById(e.target.dataset.id); if(!n) return; n.vals.init=Number(e.target.value);
+    const field=world.querySelector(`.node[data-id="${n.id}"] [data-in="init"]`); if(field) field.value=n.vals.init;
+    refreshSide(); save();
+  });
+  $("#vol").addEventListener("input",e=>volume.gain.setTargetAtTime(e.target.value**2,ctx.currentTime,0.01));
+  $("#bPlay").onclick=()=>{ $("#bPlay").blur(); on?stop():start(); };
+  setOct(4);
+  return {changed, get info(){ return {on, playing:!!cur, poly:cur?.poly, code:curCode, state:ctx?.state, rate:ctx?.sampleRate, held:held.size, analyser}; }};
+})();
 
 // ---------- examples ----------
 const EXAMPLES = {
@@ -547,7 +715,7 @@ const EXAMPLES = {
 };
 function loadExample(k){ S={nodes:[],wires:[],next:1,view:{x:40,y:30,k:1}}; EXAMPLES[k](); selected=null; applyView(); render(); fitView(); }
 $("#examples").onchange=e=>{ if(e.target.value) loadExample(e.target.value); e.target.value=""; };
-window.__mk = {loadExample, generate, get state(){return S;}};
+window.__mk = {loadExample, generate, player, get state(){return S;}};
 
 // ---------- start ----------
 buildPalette();
