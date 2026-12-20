@@ -101,7 +101,7 @@ header select{background:var(--panel2);border:1px solid var(--line);border-radiu
     <span class="sp"></span>
     <button class="btn" id="bDsp">Export .dsp</button>
     <button class="btn" id="bDspFull" title="Patch plus the unit generator library in one file">Export with library</button>
-    <a class="btn primary" id="bIde" href="https://faustide.grame.fr/" target="_blank" rel="noopener" title="Opens the full code in the Faust IDE, where you can play it" style="text-decoration:none">Play in Faust IDE</a>
+    <a class="btn primary" id="bIde" href="https://faustide.grame.fr/" target="_blank" rel="noopener" title="Opens the patch in the Faust IDE, where you can play it" style="text-decoration:none">Play in Faust IDE</a>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </header>
 
@@ -290,6 +290,32 @@ function generate() {
   return {patch, full, feedback:k, channels:nch, back:[...back].map(w=>S.wires.indexOf(w))};
 }
 
+// ---------- short code for the Faust IDE ----------
+// The IDE takes the program in its address, and its server refuses addresses over about 8190 characters.
+const IDE="https://faustide.grame.fr/", IDE_MAX=8000;
+const squeeze = t => t.replace(/("[^"\n]*")|\/\/[^\n]*/g,(m,str)=>str||"")
+  .replace(/("[^"\n]*")|[ \t]*\n\s*|[ \t]{2,}/g,(m,str)=>str||(m.includes("\n")?"\n":" ")).trim();
+// The library's definitions by name, without comments.
+const LIBDEFS = (()=>{
+  const out=new Map(); let depth=0, cur="";
+  for (const c of squeeze(LIB)){
+    cur+=c;
+    if ("({[".includes(c)) depth++; else if (")}]".includes(c)) depth--;
+    else if (c===";" && !depth){ const t=cur.trim(); cur="";
+      if (!t.startsWith("declare ")) out.set(t.match(/^\w+/)[0], t); }
+  }
+  return out;
+})();
+// The patch with only the definitions it uses, directly or through others.
+function shortCode(patch){
+  const need=new Set(), todo=[patch];
+  while (todo.length) for (const w of todo.pop().match(/\w+/g)||[])
+    if (LIBDEFS.has(w) && !need.has(w)){ need.add(w); todo.push(LIBDEFS.get(w)); }
+  const defs=[...LIBDEFS].filter(([k])=>need.has(k)).map(([,t])=>t);
+  return squeeze(patch.replace('import("musickit_ugs.lib");', ()=>defs.join("\n")))+"\n";
+}
+const ideURL = patch => IDE+`?voices=${patch.includes("nvoices:8")?8:0}&name=patch&inline=`+btoa(unescape(encodeURIComponent(shortCode(patch)))).replace(/\+/g,"-").replace(/\//g,"_");
+
 // ---------- rendering ----------
 function render() {
   world.querySelectorAll(".node").forEach(e=>e.remove());
@@ -351,7 +377,7 @@ function refreshSide(){
   const n=selected&&nodeById(selected); const p=$("#p-info");
   if(!n){ p.innerHTML=`<h2>MusicKit Patcher</h2><p>Build MusicKit synth patches from the ${UG_COUNT} unit generators and export them as Faust code.</p>
     <p class="dim">Pick an example from the menu, or click blocks in the palette to add them. Each input takes either a wire or a number. Where wires form a loop, one wire is drawn dashed: it becomes Faust feedback with a one-sample delay.</p>
-    <p class="dim">“Play in Faust IDE” opens the patch with the library inlined. Patches with a Note block play from your MIDI keyboard there (Chrome).</p>
+    <p class="dim">“Play in Faust IDE” opens the patch with the unit generators it uses. Press Run there. Patches with a Note block then play from the computer keyboard, or from a MIDI keyboard in Chrome.</p>
     <div class="legend"><span><b></b>signal</span><span><b class="fb"></b>feedback</span></div>`; return; }
   const d=DEFS[n.type];
   p.innerHTML=`<h2>${n.type}</h2><p>${d.doc}</p><p class="dim">${CATS[d.cat][0]} · id ${n.id}</p>`+
@@ -465,16 +491,20 @@ async function download(name, text, type="text/plain"){
   const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type})); a.download=name;
   document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },500);
 }
-function flash(msg){ const st=$("#status"); st.textContent=msg; st.className=""; setTimeout(refreshSide,2200); }
+function flash(msg, ms=2200){ const st=$("#status"); st.textContent=msg; st.className=""; setTimeout(refreshSide,ms); }
 $("#bDsp").onclick=()=>{ const g=generate(); if(g.err) return flash(g.err); download("patch.dsp", g.patch); };
 $("#bDspFull").onclick=()=>{ const g=generate(); if(g.err) return flash(g.err); download("patch_full.dsp", g.full); };
 $("#bCopy").onclick=async()=>{ const g=generate(); if(g.err) return flash(g.err);
   try{ await navigator.clipboard.writeText(g.full); flash("Copied (with library inlined)"); }catch(_){ flash("Copy blocked here: use Export instead"); } };
-function ideHref(){ const g=generate(); if(g.err) return "https://faustide.grame.fr/";
-  return "https://faustide.grame.fr/?inline="+btoa(unescape(encodeURIComponent(g.full))).replace(/\+/g,"-").replace(/\//g,"_"); }
-$("#bIde").addEventListener("pointerdown",()=>{ $("#bIde").href=ideHref(); });
-$("#bIde").addEventListener("focus",()=>{ $("#bIde").href=ideHref(); });
-$("#bIde").addEventListener("click",e=>{ const g=generate(); if(g.err){ e.preventDefault(); flash(g.err); } else $("#bIde").href=ideHref(); });
+$("#bIde").addEventListener("click",async e=>{
+  const link=$("#bIde"), g=generate(); link.href=IDE;
+  if(g.err){ e.preventDefault(); return flash(g.err); }
+  const url=ideURL(g.patch);
+  if(url.length<=IDE_MAX){ link.href=url; return; }
+  // Too long even so: open the IDE empty, with the code ready to paste into its editor.
+  try{ await navigator.clipboard.writeText(g.full); flash("Large patch: its code is copied, so paste it into the Faust IDE",9000); }
+  catch(_){ flash("Patch too large to send: use Export with library, then drag the file into the Faust IDE",9000); }
+});
 $("#bSave").onclick=()=>download("musickit-patch.json", JSON.stringify({format:"musickit-patcher/1", ...S},null,1), "application/json");
 $("#bOpen").onclick=()=>$("#fileIn").click();
 $("#fileIn").onchange=async e=>{ const f=e.target.files[0]; if(!f) return;

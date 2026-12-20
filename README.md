@@ -12,7 +12,7 @@ Use a wide browser window. The side panels take 550 pixels, so it does not suit 
 
 1. Pick a patch from **Examples**, or **New** for an empty one.
 2. Click a block on the left to add it. Drag from an output to an input to connect them, and click a wire to delete it.
-3. Click **Play in Faust IDE** to hear the patch. This opens faustide.grame.fr and sends it the patch's code; the page makes no sound itself. Everything else works offline.
+3. Click **Play in Faust IDE**, then **Run** on the page that opens, to hear the patch. Play notes from the computer keyboard, or from a MIDI keyboard in Chrome. The page makes no sound itself: it sends the patch's code to faustide.grame.fr. If a patch is too large to send, its code is copied for you to paste there. Everything else works offline.
 
 | Button | What you get |
 | --- | --- |
