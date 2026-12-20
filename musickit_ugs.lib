@@ -1,0 +1,167 @@
+//################################# musickit_ugs.lib ###################################
+// Native versions of the 33 MusicKit unit generators, written in Faust.
+//
+// Written from "MusicKit unit generator spec" (2026-12-19) and standard DSP texts,
+// not from the original NeXT source. Each function names the spec section it follows.
+// Self-contained: uses only Faust primitives, no standard-library imports.
+//
+// Conventions (spec: Shared conventions)
+// - Signals are floats, nominal range -1..1, no clipping inside UGs.
+// - Parameters are plain Faust signals, so a constant, a slider or another UG
+//   can drive any of them.
+// - BLOCK is the MusicKit "tick" (16 samples), used only by tick-rate UGs.
+//########################################################################################
+
+declare name "musickit_ugs";
+declare version "0.1";
+declare license "MIT";
+
+//--------------------------------- helpers ----------------------------------------------
+SR    = min(192000.0, max(1.0, fconstant(int fSamplingFreq, <math.h>)));
+PI    = 3.14159265358979323846;
+BLOCK = 16;
+time  = (+(1) ~ _) - 1;                 // sample counter: 0, 1, 2, ...
+frac(x) = x - floor(x);
+wrap1(x) = frac(x);                     // wrap a normalised phase into 0..1
+
+//====================== Arithmetic and mixing (7) =======================================
+constantUG(c)        = c;                       // y = constant
+scaleUG(g)           = *(g);                    // y = g * a
+add2UG               = +;                       // y = a + b
+mul2UG               = *;                       // y = a * b
+mul1add2UG(a, b, c)  = a + b * c;               // y = a + b*c
+scl1add2UG(g)        = *(g), _ : +;             // y = g*a + b
+scl2add2UG(g1, g2)   = *(g1), *(g2) : +;        // y = g1*a + g2*b
+
+//====================== Oscillators and table lookup (4 + base) =========================
+// Tables are built at init time from a generator function gen(i, N) -> value.
+sineGen(i, N)   = sin(2.0 * PI * float(i) / float(N));
+// Band-limited-ish tables: first 8 harmonics.
+saw8Gen(i, N)    = sum(k, 8, sin(2.0 * PI * float(k + 1) * float(i) / float(N)) / float(k + 1)) * 0.55;
+square8Gen(i, N) = sum(k, 4, sin(2.0 * PI * float(2 * k + 1) * float(i) / float(N)) / float(2 * k + 1)) * 0.9;
+tri8Gen(i, N)    = sum(k, 4, sin(2.0 * PI * float(2 * k + 1) * float(i) / float(N)) * pow(-1.0, float(k)) / float((2 * k + 1) * (2 * k + 1))) * 0.81;
+
+// Increment helper (spec: inc = f * N / sr), in table indices per sample.
+incAtFreq(N, f) = f * float(N) / SR;
+
+// Base class OscgafUGs: shared phase accumulator.
+// inc is in table indices per sample; returned phase is normalised 0..1.
+_phase(N, inc) = (+(inc / float(N)) : wrap1) ~ _ : mem;   // starts at 0
+
+_tbl(N, gen) = gen(time, N);                // generator signal read once by rdtable
+
+_readNoInterp(N, gen, p) = rdtable(N, _tbl(N, gen), int(p * float(N)) % N);
+
+_readInterp(N, gen, p) = (1.0 - f) * t0 + f * t1
+with {
+    idx = p * float(N);
+    i0  = int(idx) % N;
+    i1  = (i0 + 1) % N;
+    f   = frac(idx);
+    t0  = rdtable(N, _tbl(N, gen), i0);
+    t1  = rdtable(N, _tbl(N, gen), i1);
+};
+
+// OscgUG: fixed amp and frequency, no interpolation. phase0 = start in cycles (0..1).
+oscgUG(N, gen, amp, freq, phase0) =
+    amp * _readNoInterp(N, gen, wrap1(_phase(N, incAtFreq(N, freq)) + phase0));
+
+// OscgafUG / OscgafiUG: amplitude and frequency come in as signals.
+// inc = freqIn * incScaler * incRatio   (spec: Oscillators)
+oscgafUG(N, gen, incScaler, incRatio, phase0, ampIn, freqIn) =
+    ampIn * _readNoInterp(N, gen, wrap1(_phase(N, freqIn * incScaler * incRatio) + phase0));
+
+oscgafiUG(N, gen, incScaler, incRatio, phase0, ampIn, freqIn) =
+    ampIn * _readInterp(N, gen, wrap1(_phase(N, freqIn * incScaler * incRatio) + phase0));
+
+// TablookiUG: waveshaper. Table of 2H+1 points, centre H; input -1..1 -> index H + x*H,
+// linear interpolation, clamped at the ends.
+tablookiUG(H, gen) = shape
+with {
+    N = 2 * H + 1;
+    shape(x) = (1.0 - f) * rdtable(N, gen(time, N), i0) + f * rdtable(N, gen(time, N), i1)
+    with {
+        idx = max(0.0, min(float(2 * H), float(H) + x * float(H)));
+        i0  = int(idx);
+        i1  = min(i0 + 1, 2 * H);
+        f   = idx - float(i0);
+    };
+};
+// Shaping tables over -1..1 (2H+1 points).
+linearGen(i, N) = 2.0 * float(i) / float(N - 1) - 1.0;
+chebyGen(i, N)  = x * x * x * 4.0 - 3.0 * x with { x = 2.0 * float(i) / float(N - 1) - 1.0; };
+softClipGen(i, N) = x - x * x * x / 3.0 with { x = 2.0 * float(i) / float(N - 1) - 1.0; };
+
+//====================== Filters (4) =====================================================
+// OnepoleUG: y[n] = b0*x[n] - a1*y[n-1]
+onepoleUG(b0, a1) = *(b0) : + ~ *(0.0 - a1);
+// Brightness convenience (see spec open question): unity-gain lowpass, br in 0..1.
+onepoleBrightUG(br) = onepoleUG(1.0 - abs(a1), a1) with { a1 = 0.0 - (1.0 - br); };
+
+// OnezeroUG: y[n] = b0*x[n] + b1*x[n-1]
+onezeroUG(b0, b1) = _ <: *(b0), (mem : *(b1)) :> _;
+
+// Allpass1UG: H(z) = (c + z^-1)/(1 + c z^-1);  y = c*x + x[n-1] - c*y[n-1]
+allpass1UG(c) = (_ <: *(c), mem :> _) : + ~ *(0.0 - c);
+
+// BiquadUG: poles first, then zeros (spec: Filters)
+biquadUG(g, a1, a2, b1, b2) = *(g) : poles : zeros
+with {
+    poles = + ~ (_ <: *(0.0 - a1), (mem : *(0.0 - a2)) :> _);
+    zeros = _ <: _, (mem : *(b1)), (mem : mem : *(b2)) :> _;
+};
+
+//====================== Delays (3 -> 1) =================================================
+// One circular delay of L samples. L may be a constant or a signal (0..65535).
+delayUG(L)   = @(max(0, min(65535, int(L))));
+delaymUG(L)  = delayUG(L);      // alias: modulo addressing no longer matters
+delayqpUG(L) = delayUG(L);      // alias: QuintProcessor memory no longer matters
+
+//====================== Envelopes, interpolation, switches (6) ==========================
+// AsympUG: y[n] = y[n-1] + r*(target - y[n-1])
+asympUG(target, r) = loop ~ _ with { loop(y) = y + r * (target - y); };
+rateFromT60(T) = log(1000.0) / (T * SR);                 // ~6.91 / (T*sr)
+rateFromT48(T) = log(pow(10.0, 48.0 / 20.0)) / (T * SR); // ~5.53 / (T*sr)
+asympenvUG = asympUG;   // alias: breakpoint stepping lives in the engine, not the UG
+
+// InterpUG: y = a + (b - a)*c
+interpUG(a, b, c) = a + (b - a) * c;
+
+// DswitchUG: scale1*a while the countdown from d is >= 0, then b unchanged.
+// trig restarts the countdown (rising edge).
+dswitchUG(scale1, d, trig, a, b) = select2(count < 0, scale1 * a, b)
+with {
+    rise  = trig > trig';
+    count = (\(c).(select2(rise, c - 1, d))) ~ _ ;
+};
+// DswitchtUG: same, counting in blocks, second input scaled by scale2.
+dswitchtUG(scale1, scale2, dTicks, trig, a, b) =
+    dswitchUG(scale1, dTicks * BLOCK, trig, a, scale2 * b);
+
+// EnvFollowUG: y = max(|x|, release*y[n-1])
+envFollowUG(release) = abs : max ~ *(release);
+
+//====================== Noise (2) =======================================================
+// UnoiseUG: 32-bit linear congruential generator, one value per sample.
+unoiseUG(seed) = lcg / 2147483648.0
+with {
+    lcg = (\(s).(s * 1664525 + 1013904223 + seed * (time == 0))) ~ _;
+};
+// SnoiseUG: one new value per block, held.
+snoiseUG(seed) = unoiseUG(seed) : hold
+with { hold(x) = (\(h).(select2(time % BLOCK == 0, h, x))) ~ _; };
+
+//====================== Input and output (7) ============================================
+// In a Faust program, inputs and outputs are the program's own channels;
+// the engine's bus decides which hardware channel each one is.
+in1aUG(scale)  = *(scale);          // apply to input channel 0
+in1bUG(scale)  = *(scale);          // apply to input channel 1
+in1qpUG(scale) = *(scale);          // any input channel; routing done by the engine
+out1aUG(scale) = *(scale);          // left
+out1bUG(scale) = *(scale);          // right
+out1nUG(scale) = *(scale);          // channel N, chosen by routing
+// Out2sumUG with bearing in degrees: -45 = left, 0 = centre, +45 = right (constant power).
+out2sumUG(amp, bearing) = _ <: *(amp * cos(th)), *(amp * sin(th))
+with { th = (max(-45.0, min(45.0, bearing)) + 45.0) / 90.0 * PI / 2.0; };
+// Out2sumUG with separate left/right scales.
+out2sumLRUG(leftScale, rightScale) = _ <: *(leftScale), *(rightScale);
