@@ -4,7 +4,7 @@ A visual editor for building synthesizer voices from the unit generators of the 
 
 ## Open it
 
-Download the whole folder, then double-click `index.html`. There is nothing to install, no server to run, and it works offline.
+**[Open it in your browser](https://ascardoso.github.io/MusicKit-Patcher/)**. There is nothing to install. To use it offline, download the whole folder and double-click `index.html`. The other MusicKit programs are listed in [the MusicKit](https://github.com/ascardoso/MusicKit#try-it-in-your-browser).
 
 Use a wide browser window. The side panels take 550 pixels, so it does not suit a phone.
 
